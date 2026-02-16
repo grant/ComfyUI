@@ -35,6 +35,7 @@ from app.frontend_management import FrontendManager, parse_version
 from comfy_api.internal import _ComfyNodeInternal
 from app.assets.scanner import seed_assets
 from app.assets.api.routes import register_assets_system
+from app.share.routes import register_share_routes
 
 from app.user_manager import UserManager
 from app.model_manager import ModelFileManager
@@ -165,8 +166,11 @@ def create_origin_only_middleware():
 
             if loopback and host_domain is not None and origin_domain is not None and len(host_domain) > 0 and len(origin_domain) > 0:
                 if host_domain != origin_domain:
-                    logging.warning("WARNING: request with non matching host and origin {} != {}, returning 403".format(host_domain, origin_domain))
-                    return web.Response(status=403)
+                    # Allow loopback aliases (e.g. 127.0.0.1 vs localhost when using Vite dev server)
+                    loopback_names = {"localhost", "127.0.0.1", "::1", "::ffff:127.0.0.1"}
+                    if host_domain not in loopback_names or origin_domain not in loopback_names:
+                        logging.warning("WARNING: request with non matching host and origin {} != {}, returning 403".format(host_domain, origin_domain))
+                        return web.Response(status=403)
 
         if request.method == "OPTIONS":
             response = web.Response()
@@ -240,6 +244,7 @@ class PromptServer():
         )
         logging.info(f"[Prompt Server] web root: {self.web_root}")
         register_assets_system(self.app, self.user_manager)
+        register_share_routes(self.app, self.user_manager)
         routes = web.RouteTableDef()
         self.routes = routes
         self.last_node_id = None
