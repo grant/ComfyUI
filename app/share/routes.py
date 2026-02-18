@@ -184,6 +184,11 @@ async def get_share(request: web.Request) -> web.Response:
         return web.json_response({"error": "Not found", "message": "Share not found or expired"}, status=404)
 
     if data.get("password_required"):
+        if shortcode:
+            try:
+                data["preview_image_url"] = _share_preview_url(shortcode, request)
+            except Exception:
+                data["preview_image_url"] = None
         return web.json_response(data)
 
     data.pop("preview_path", None)
@@ -208,12 +213,9 @@ async def record_share_import(request: web.Request) -> web.Response:
 
 @ROUTES.get("/api/share/{shortcode}/preview", name="share_preview")
 async def get_share_preview(request: web.Request) -> web.Response:
-    """Serve preview image for a share."""
+    """Serve preview image for a share. No password required so preview works for password-protected shares."""
     shortcode = request.match_info.get("shortcode", "").strip()
-    data = share_service.get_share(shortcode, include_workflow=False)
-    if not data:
-        return web.Response(status=404)
-    preview_path = data.get("preview_path") if isinstance(data, dict) else None
+    preview_path = share_service.get_share_preview_path(shortcode)
     if not preview_path or not os.path.isfile(preview_path):
         return web.Response(status=404)
     return web.FileResponse(preview_path, headers={"Cache-Control": "public, max-age=3600"})

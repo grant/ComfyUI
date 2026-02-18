@@ -1,3 +1,4 @@
+import html
 import os
 import sys
 import asyncio
@@ -36,6 +37,7 @@ from comfy_api.internal import _ComfyNodeInternal
 from app.assets.scanner import seed_assets
 from app.assets.api.routes import register_assets_system
 from app.share.routes import register_share_routes
+from app.share import service as share_service
 
 from app.user_manager import UserManager
 from app.model_manager import ModelFileManager
@@ -1057,6 +1059,48 @@ class PromptServer():
             self.app.add_routes([
                 web.static('/docs', embedded_docs_path)
             ])
+
+        # Share preview page: serve index.html with Open Graph / Twitter Card meta for social crawlers
+        web_root = self.web_root
+        index_path = os.path.join(web_root, "index.html")
+
+        async def share_preview_html(request):
+            shortcode = request.match_info.get("shortcode", "").strip()
+            data = share_service.get_share(shortcode, include_workflow=False)
+            if data is None:
+                return web.Response(status=404)
+            title = (data.get("name") or "ComfyUI Workflow").strip() or "ComfyUI Workflow"
+            description = (data.get("description") or "Shared workflow").strip() or "Shared workflow"
+            description = description[:200]
+            origin = request.url.origin()
+            preview_image_url = f"{origin}/api/share/{shortcode}/preview"
+            canonical_url = str(request.url)
+            if not os.path.isfile(index_path):
+                return web.Response(status=404)
+            with open(index_path, "r", encoding="utf-8") as f:
+                html_content = f.read()
+            title_escaped = html.escape(title)
+            desc_escaped = html.escape(description)
+            image_escaped = html.escape(preview_image_url)
+            url_escaped = html.escape(canonical_url)
+            meta_block = f"""    <meta property="og:title" content="{title_escaped}" />
+    <meta property="og:description" content="{desc_escaped}" />
+    <meta property="og:image" content="{image_escaped}" />
+    <meta property="og:url" content="{url_escaped}" />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="{title_escaped}" />
+    <meta name="twitter:description" content="{desc_escaped}" />
+    <meta name="twitter:image" content="{image_escaped}" />
+"""
+            if "<title>ComfyUI</title>" in html_content:
+                html_content = html_content.replace("<title>ComfyUI</title>", f"<title>{title_escaped}</title>", 1)
+            html_content = html_content.replace("</head>", meta_block + "  </head>", 1)
+            response = web.Response(text=html_content, content_type="text/html")
+            response.headers["Cache-Control"] = "public, max-age=300"
+            return response
+
+        self.app.router.add_get("/share/{shortcode}", share_preview_html)
 
         self.app.add_routes([
             web.static('/', self.web_root),

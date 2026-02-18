@@ -231,17 +231,6 @@ def get_share(
         expires_dt = _parse_expires_at(expires_at)
         if expires_dt is not None and expires_dt < _utcnow():
             return None
-        # Increment view count for every preview request (no include_workflow) before any early return
-        if increment_view:
-            old_count = int(view_count)
-            logging.info("[Share] DB UPDATE view_count+1 shortcode=%s (before: %s)", shortcode, old_count)
-            session.execute(
-                text("UPDATE shares SET view_count = view_count + 1 WHERE shortcode = :shortcode"),
-                {"shortcode": shortcode},
-            )
-            session.commit()
-            view_count = old_count + 1
-            logging.info("[Share] DB view_count updated shortcode=%s view_count=%s", shortcode, view_count)
         if password_hash and not _verify_password(password or "", shortcode, password_hash):
             if include_workflow:
                 return None
@@ -254,6 +243,17 @@ def get_share(
                 "required_nodes": json.loads(required_nodes) if required_nodes else [],
                 "required_models": json.loads(required_models) if required_models else [],
             }
+        # Only increment view count when we actually show the preview (not on password gate)
+        if increment_view:
+            old_count = int(view_count)
+            logging.info("[Share] DB UPDATE view_count+1 shortcode=%s (before: %s)", shortcode, old_count)
+            session.execute(
+                text("UPDATE shares SET view_count = view_count + 1 WHERE shortcode = :shortcode"),
+                {"shortcode": shortcode},
+            )
+            session.commit()
+            view_count = old_count + 1
+            logging.info("[Share] DB view_count updated shortcode=%s view_count=%s", shortcode, view_count)
         workflow = json.loads(workflow_json) if workflow_json else None
         required_nodes_list = json.loads(required_nodes) if required_nodes else []
         required_models_list = json.loads(required_models) if required_models else []
@@ -371,6 +371,29 @@ def delete_share(shortcode: str, user_id: str) -> bool:
             except OSError:
                 pass
         return True
+
+
+def get_share_preview_path(shortcode: str) -> str | None:
+    """Return preview_path for a share if it exists and is not expired. No password required."""
+    if not dependencies_available():
+        return None
+    shortcode = (shortcode or "").strip()
+    if not shortcode or len(shortcode) != SHORTCODE_LENGTH:
+        return None
+    with create_session() as session:
+        row = session.execute(
+            text("""
+                SELECT preview_path, expires_at FROM shares WHERE shortcode = :shortcode
+            """),
+            {"shortcode": shortcode},
+        ).fetchone()
+        if not row:
+            return None
+        preview_path, expires_at = row
+        expires_dt = _parse_expires_at(expires_at)
+        if expires_dt is not None and expires_dt < _utcnow():
+            return None
+        return preview_path
 
 
 def increment_import_count(shortcode: str) -> None:
